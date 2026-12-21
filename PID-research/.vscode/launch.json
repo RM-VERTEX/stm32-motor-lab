@@ -1,0 +1,47 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "STM32F103C8T6 - ST-Link 编译烧录调试 (main)",
+            "type": "cppdbg",
+            "request": "launch",
+            "preLaunchTask": "ST-Link 烧录并校验（先断开电机 12V）",
+            "cwd": "${workspaceFolder}",
+            "program": "${workspaceFolder}/build/keil/PID-research.axf",
+            "MIMode": "gdb",
+            "targetArchitecture": "arm",
+            "miDebuggerPath": "${env:USERPROFILE}/AppData/Local/stm32cube/bundles/gnu-gdb-for-stm32/15.3.1+st.1/bin/arm-none-eabi-gdb.exe",
+            "debugServerPath": "${env:USERPROFILE}/AppData/Local/stm32cube/bundles/stlink-gdbserver/7.14.0+st.2/bin/ST-LINK_gdbserver.exe",
+            "debugServerArgs": "-p 61234 -d -g -cp D:/gpt/STM32Tools/Programmer-2.24.0/bin",
+            "serverStarted": "Waiting for debugger connection",
+            "filterStdout": true,
+            "filterStderr": true,
+            "serverLaunchTimeout": 20000,
+            "customLaunchSetupCommands": [
+                {
+                    "text": "-environment-cd ${workspaceFolder}",
+                    "ignoreFailures": false
+                },
+                {
+                    "text": "-file-exec-and-symbols build/keil/PID-research.axf",
+                    "ignoreFailures": false
+                },
+                {
+                    "text": "-target-select extended-remote 127.0.0.1:61234",
+                    "ignoreFailures": false
+                },
+                {
+                    "text": "-interpreter-exec console \"monitor reset\"",
+                    "ignoreFailures": false
+                },
+                {
+                    "text": "-break-insert -t main",
+                    "ignoreFailures": false
+                }
+            ],
+            "launchCompleteCommand": "exec-continue",
+            "externalConsole": false,
+            "internalConsoleOptions": "openOnSessionStart"
+        }
+    ]
+}

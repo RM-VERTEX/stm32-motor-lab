@@ -1,0 +1,42 @@
+# STM32CubeIDE、CMake、Keil
+/PID-research/Debug/
+/PID-research/Release/
+/PID-research/cmake-build-*/
+/PID-research/CMakeUserPresets.json
+/PID-research/compile_commands.json
+*.o
+*.obj
+*.axf
+*.elf
+*.hex
+*.bin
+*.map
+*.su
+*.d
+
+# 保留随 1.1.1 发行的程序和示例，忽略本地重新编译及测试的文件
+*.exe
+!/MotorLab/MotorLab-1.1.1.exe
+*.pdb
+/MotorLab/source/samples/
+/MotorLab/source/tests/*.png
+/MotorLab/source/tests/report.txt
+
+# 本地设置和缓存
+.cache/
+.vs/
+.idea/
+.metadata/
+*.user
+*.log
+*.tmp
+*.bak
+*.swp
+*.zip
+Thumbs.db
+Desktop.ini
+.DS_Store
+.env
+.env.*
+*.pfx
+*.key

@@ -1,0 +1,5 @@
+# 保留厂商源码、脚本和示例数据原有的换行格式。
+* -text
+*.exe binary
+*.png binary
+*.ico binary
