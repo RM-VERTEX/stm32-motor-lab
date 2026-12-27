@@ -9,7 +9,7 @@ using System.Reflection;
 
 [assembly:AssemblyTitle("电机标定台")]
 [assembly:AssemblyProduct("MotorLab")]
-[assembly:AssemblyVersion("1.1.1.0")]
+[assembly:AssemblyVersion("1.1.6.0")]
 
 namespace MotorLab {
     static class App {
@@ -19,7 +19,7 @@ namespace MotorLab {
             var app=new Application();
             var work=SystemParameters.WorkArea;
             var w=new Window {
-                Title="电机标定台    /    MotorLab  1.1.1",
+                Title="电机标定台    /    MotorLab  1.1.6",
                 Width=Math.Min(1220,work.Width), Height=Math.Min(840,work.Height),
                 MinWidth=Math.Min(860,work.Width), MinHeight=Math.Min(610,work.Height),
                 WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Brushes.White

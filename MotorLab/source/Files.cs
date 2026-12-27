@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System;
 using System.IO;
 using System.Text;
@@ -86,16 +87,40 @@ namespace MotorLab {
             return sb.ToString();
         }
         void Report(){Save("检查报告","txt",BuildReport());}
-        string SampleText(){
+        string SampleText(){return SampleText(scope.Points);}
+        string SampleText(System.Collections.Generic.List<Sample> points){
             var sb=new StringBuilder(IsLive?"ms,angleCount,relativeDegrees,source\r\n":
                 "ms,angleCount,pwmPercent,relativeDegrees,source\r\n");
             string tag=(IsDemo||demoFile==true)?"DEMO":IsLive?"HAND":"OFFLINE";
-            foreach(var s in scope.Points)
+            foreach(var s in points)
                 sb.AppendFormat(CultureInfo.InvariantCulture,"{0},{1},{2}{3:0.000},{4}\r\n",
                     s.Ms,s.Count,IsLive?"":Number(s.Pwm)+",",s.Position,tag);
             return sb.ToString();
         }
-        void Raw(){Save("当前图表采样","csv",SampleText());}
+        bool HasPair {get{return IsDemo && forwardSamples!=null && reverseSamples!=null;}}
+        static void WriteEntry(ZipArchive zip,string name,string content){
+            using(var writer=new StreamWriter(zip.CreateEntry(name).Open(),Utf8))writer.Write(content);
+        }
+        void WritePair(Stream output){
+            using(var zip=new ZipArchive(output,ZipArchiveMode.Create,true)){
+                WriteEntry(zip,"forward.csv",SampleText(forwardSamples));
+                WriteEntry(zip,"reverse.csv",SampleText(reverseSamples));
+                WriteEntry(zip,"report.txt",BuildReport());
+            }
+        }
+        void Raw(){
+            if(!HasPair){Save("当前图表采样","csv",SampleText());return;}
+            var save=new SaveFileDialog{Title="导出演练采样",Filter="双向采样及报告|*.zip|当前图表采样|*.csv",
+                FileName="演练-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")};
+            if(save.ShowDialog(window)!=true)return;
+            bool pair=save.FilterIndex==1;
+            if(!String.Equals(Path.GetExtension(save.FileName),pair?".zip":".csv",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("文件扩展名与保存类型不符，请重新选择。");
+            if(pair){
+                using(var output=File.Create(save.FileName))WritePair(output);
+            }else File.WriteAllText(save.FileName,SampleText(),Utf8);
+            Log("已保存",Path.GetFileName(save.FileName));
+        }
         void Help(){
             const string text=
                 "PWM 换算\n填写允许的平均工作电压和驱动输入电压。整数上限向下取整，对应平均电压按该整数计算。模拟起始值受限，真实主控保持只读。PWM 无法限制脉冲峰值和堵转电流。\n\n"+
@@ -104,7 +129,7 @@ namespace MotorLab {
                 "使用 USB 串口时，旁听只接收 JY-ME01 Modbus 角度应答，不接适配器 TX。独占直连才可选只读轮询。\n"+
                 "分别向前、向后慢转，核对显示方向，每向至少连续四次有效变化、累计 30°。确认双向顺畅后点完成自检。角度与估算转速均指编码器轴。\n\n"+
                 "记录分析\n单方向一份 CSV，表头 ms,angleCount,pwmPercent 。正转 PWM 为正，反转为负，计数 0 至 262143。每档从静止开始并归零，按档递减。示例文件可在此页保存。\n\n"+
-                "导出报告包含两方向及事件，导出采样仅保存当前图表。重新开始和切换页面会清空记录。Esc 停止演练或采集，不能切断电机动力。";
+                "导出报告包含两方向及事件，双向演练完成后可打包导出两份 CSV 和报告，其余情况仅导出当前图表。重新开始和切换页面会清空记录。Esc 停止演练或采集，不能切断电机动力。";
             MessageBox.Show(window,text,"电机标定台  ·  使用说明",MessageBoxButton.OK,MessageBoxImage.Information);
         }
     }

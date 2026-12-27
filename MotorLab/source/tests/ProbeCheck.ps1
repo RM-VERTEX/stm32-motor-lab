@@ -1,4 +1,4 @@
-param([string]$Program='MotorLab-1.1.1.exe')
+param([string]$Program='MotorLab-1.1.2.exe')
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot)
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'

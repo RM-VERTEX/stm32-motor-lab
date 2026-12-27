@@ -3,6 +3,10 @@ param([switch]$Flash)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $programmer = 'D:\gpt\STM32Tools\Programmer-2.24.0\bin\STM32_Programmer_CLI.exe'
+if (!(Test-Path -LiteralPath $programmer)) {
+    $localCli = Get-Item 'D:\CubeIDE\*\STM32CubeIDE\plugins\com.st.stm32cube.ide.mcu.externaltools.cubeprogrammer.*\tools\bin\STM32_Programmer_CLI.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+    if ($localCli) { $programmer = $localCli.FullName }
+}
 $hex = Join-Path $root 'build\keil\PID-research.hex'
 if (!(Test-Path -LiteralPath $programmer -PathType Leaf)) { throw "Missing STM32CubeProgrammer: $programmer" }
 

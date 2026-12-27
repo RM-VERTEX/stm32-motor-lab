@@ -5,6 +5,13 @@ param(
     [string] $startupFile = 'D:\New Folder\STM32Cube_FW_F1_V1.8.7\Drivers\CMSIS\Device\ST\STM32F1xx\Source\Templates\arm\startup_stm32f103xb.s'
 )
 $ErrorActionPreference = 'Stop'
+if (!(Test-Path -LiteralPath "$compilerBin\armcc.exe") -and (Test-Path 'D:\keil\ARM\ARMCC\bin\armcc.exe') -and !$PSBoundParameters.ContainsKey('compilerBin')) {
+    $compilerBin = 'D:\keil\ARM\ARMCC\bin'
+}
+if (!(Test-Path -LiteralPath $startupFile) -and !$PSBoundParameters.ContainsKey('startupFile')) {
+    $localStartup = Get-Item "$HOME\STM32Cube\Repository\STM32Cube_FW_F1_*\Drivers\CMSIS\Device\ST\STM32F1xx\Source\Templates\arm\startup_stm32f103xb.s" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+    if ($localStartup) { $startupFile = $localStartup.FullName }
+}
 $project = Split-Path -Parent $PSScriptRoot
 $build = 'build\keil'
 $hal = 'Drivers\STM32F1xx_HAL_Driver'

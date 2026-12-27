@@ -23,12 +23,15 @@ namespace MotorLab {
             try{if(!child.HasExited)child.Kill();}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
         }
         static readonly Regex serial=new Regex(@"^[a-fA-F0-9]{24}\z");
-        internal static string Script(string sn){
+        internal Action<long,int,bool,int> Telemetry;
+        internal Action<long,int,bool,int,uint,uint,uint,uint,uint?,int?> Diagnostic {get;set;}
+        internal static string Script(string sn,bool debug=false,bool monitor=false,bool extended=false){
             if(!serial.IsMatch(sn))throw new InvalidDataException("无法确定 ST-Link 序列号。");
+            string sample=extended ? "-r32 0x200000D0 164\r\n" : monitor ? "-r32 0x200000D0 104\r\n" : debug ? "-r32 0x200000EC 76\r\n" : "-r32 0x2000001C 20\r\n";
             return "-c port=SWD mode=HOTPLUG sn="+sn+"\r\n"+
-                "-r32 0x08000000 0x2E04\r\n"+
+                "-r32 0x08000000 "+(debug ? "20044" : "0x2E04")+"\r\n"+
                 "#Start\r\nfor(#i=0;#i<5000;#i=#i+1)\r\n{\r\n"+
-                "-r32 0x2000001C 20\r\n-r32 0x2000001C 20\r\n#Delay(24)\r\n}\r\n#End\r\n";
+                sample+(monitor ? "" : sample)+"#Delay(24)\r\n}\r\n#End\r\n";
         }
         void Execute(string tool,string args,string folder,Action<string> parse,Func<bool> timedOut){
             var start=new ProcessStartInfo(tool,args) {
@@ -80,18 +83,33 @@ namespace MotorLab {
                 if(probes!=1 || sn==null)throw new IOException("需要一只可用的 ST-Link/V2。请检查驱动和探针占用。");
 
                 // 使用随机文件名和只读共享，在 CLI 退出前不允许其他进程替换脚本。
+                // 向量表仅用于选择读取布局，仍需完整固件校验。
+                bool debug=false;
+                Execute(tool,"-c port=SWD mode=HOTPLUG sn="+sn+" -r32 0x08000000 8",Path.GetDirectoryName(tool),line=>{
+                    if(Regex.IsMatch(line,@"^\s*0x08000000\s*:\s*20005000\s+08002EDD\b",RegexOptions.IgnoreCase))debug=true;
+                },()=>clock.ElapsedMilliseconds>8000);
+                if(stopped)return;
+                if((Telemetry!=null || Diagnostic!=null) && !debug)throw new IOException("测速需要已适配的 VS Code Debug 固件。");
                 string folder=Path.GetTempPath();
                 string filename="MotorLab_"+Guid.NewGuid().ToString("N")+".prg";
                 string candidate=Path.Combine(folder,filename);
                 using(var script=new FileStream(candidate,FileMode.CreateNew,FileAccess.Write,FileShare.Read)){
                     path=candidate;
-                    byte[] contents=Encoding.ASCII.GetBytes(Script(sn));
+                    byte[] contents=Encoding.ASCII.GetBytes(Script(sn,debug,Telemetry!=null || Diagnostic!=null,Diagnostic!=null));
                     script.Write(contents,0,contents.Length);
                     script.Flush();
-                    var data=new ProbeData();
+                    var data=new ProbeData(debug);
                     long deadline=clock.ElapsedMilliseconds+5000;
+                    if(Diagnostic!=null)data.Diagnostic=(ms,rpm,valid,pwm,state,gap,angle,errors,seq,raw)=>{
+                        Interlocked.Exchange(ref deadline,clock.ElapsedMilliseconds+2000);
+                        if(!stopped)Diagnostic(ms,rpm,valid,pwm,state,gap,angle,errors,seq,raw);
+                    };
+                    if(Telemetry!=null)data.Telemetry=(ms,rpm,valid,pwm)=>{
+                        Interlocked.Exchange(ref deadline,clock.ElapsedMilliseconds+2000);
+                        if(!stopped)Telemetry(ms,rpm,valid,pwm);
+                    };
                     data.Frame=(ms,count)=>{
-                        Interlocked.Exchange(ref deadline,clock.ElapsedMilliseconds+350);
+                        Interlocked.Exchange(ref deadline,clock.ElapsedMilliseconds+2000);
                         if(!stopped)Frame(ms,count);
                     };
                     Execute(tool,"-script "+filename,folder,data.ReadLine,()=>clock.ElapsedMilliseconds>Interlocked.Read(ref deadline));

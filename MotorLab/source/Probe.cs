@@ -73,13 +73,22 @@ namespace MotorLab {
         }
     }
 
-    // 当前 Keil 构建的 ER_FLASH，共 0x2E04 字节。固件不同则拒绝解释 SRAM。
-    // 只读 0x2000001C 起的 20 字节，依次为采样间隔、角度、累计错误、保留、时间戳。
+    // 按各版实际长度校验，短版之后的 Flash 可能保留旧数据。固件不同则拒绝解释 SRAM。
+    // Keil 只读 0x2000001C 起的 20 字节，依次为采样间隔、角度、累计错误、保留、时间戳。
     internal sealed class ProbeData {
         // 仅描述下述指纹所对应的 PID-research/motor.h，不下发或更改主控限值。
         public const int CompiledPwmLimit=60;
         const string KnownImage="36DE250129F8283A157CF89F8C469BADDA2A3E633A2BF2CBFD43A8A93567D9A7";
-        readonly byte[] flash=new byte[0x2E04];
+        const int LocalSize=0x2D98;
+        const string LocalImage="7B7638D27B8CECAA64057FBF10D9E07408CD5EDF6B4D256E152599234409D807";
+        const string DebugImage="D60CBB798AD38A406AD90D2D37B7DD5DC67580E09D02F5262213145CF1E579F4";
+        const string DriveImage="AE1F7EF53E53F9B030F719495B5FF800D430706492C99B0BC8CC1F07BAF1A3F2";
+        readonly byte[] flash;
+        readonly bool debug;
+        public ProbeData(bool debug=false) {
+            this.debug=debug;
+            flash=new byte[debug ? 20044 : 0x2E04];
+        }
         int written;
         public bool Verified {get;private set;}
         public Action<long,int> Frame;
@@ -109,20 +118,74 @@ namespace MotorLab {
                 }
                 if(written==flash.Length) {
                     using(var sha=SHA256.Create())
-                        Verified=BitConverter.ToString(sha.ComputeHash(flash)).Replace("-","")==KnownImage;
+                        Verified=debug ? (driveLayout=BitConverter.ToString(sha.ComputeHash(flash)).Replace("-","")==DriveImage) ||
+                            BitConverter.ToString(sha.ComputeHash(flash,0,19884)).Replace("-","")==DebugImage :
+                            BitConverter.ToString(sha.ComputeHash(flash)).Replace("-","")==KnownImage ||
+                            BitConverter.ToString(sha.ComputeHash(flash,0,LocalSize)).Replace("-","")==LocalImage;
                     Array.Clear(flash,0,flash.Length);
                     if(!Verified)throw new InvalidDataException("与已验证的 PID-research 固件不匹配，已停止，未烧录。");
                 }
                 return;
             }
-            if(address==0x2000001C && words.Length==4 && part==null){
-                part=new uint[]{Word(words[0]),Word(words[1]),Word(words[2])};return;
+            if(Telemetry!=null || Diagnostic!=null){ ReadSpeed(address,words);return; }
+            if(debug && part!=null && address==nextDebug){
+                if(address==0x2000012C && words.Length==3){
+                    var block=part;part=null;
+                    Sample(block[0],block[1],block[2],Word(words[2]));return;
+                }
+                if(words.Length!=4 || address>=0x2000012C)throw new InvalidDataException("编码器变量读取不完整。");
+                nextDebug+=16;return;
             }
-            if(address!=0x2000002C || words.Length!=1 || part==null)
+            if(address==(debug ? 0x200000EC : 0x2000001C) && words.Length==4 && part==null){
+                nextDebug=address+16;part=new uint[]{Word(words[0]),Word(words[1]),Word(words[2])};return;
+            }
+            if(debug || address!=0x2000002C || words.Length!=1 || part==null)
                 throw new InvalidDataException("编码器变量读取不完整。");
             uint[] p=part; part=null;
             Sample(p[0],p[1],p[2],Word(words[0]));
         }
+        // Debug 连续读取 76 字节，时间戳位于末行第三个字。
+                internal Action<long,int,bool,int> Telemetry;
+                // Extended layout verified against the 20044-byte Debug ELF and its map.
+        internal Action<long,int,bool,int,uint,uint,uint,uint,uint?,int?> Diagnostic {get;set;}
+        bool driveLayout;
+        readonly uint[] snapshot=new uint[41];
+        int index;
+        uint? lastTick;
+        long time;
+        void ReadSpeed(uint address,string[] words){
+            int length=Diagnostic==null?26:41;
+            if(!debug || address!=0x200000D0+4*index || words.Length!=Math.Min(4,length-index))
+                throw new InvalidDataException("测速数据不完整，请重新连接。");
+            foreach(string word in words)snapshot[index++]=Word(word);
+            if(index!=length)return;
+            index=0;
+            uint tick=snapshot[25], duty=snapshot[0];
+            if(duty>60)throw new InvalidDataException("PWM 数据异常。");
+            if(lastTick.HasValue){
+                uint delta=unchecked(tick-lastTick.Value);
+                if(delta==0)return;
+                if(delta>2000)throw new InvalidDataException("主控时间戳中断。");
+                time+=delta;
+            }
+            lastTick=tick;
+            bool valid=(snapshot[6]&255)==1 && snapshot[7]>=23 && snapshot[7]<=32;
+            if(Diagnostic==null){Telemetry(time,(int)snapshot[5],valid,(int)duty);return;}
+            uint state=(snapshot[6]>>8)&255;
+            uint? seq=null;
+            int? raw=null;
+            if(driveLayout){
+                // version advances both on new angles and on loseSample().
+                seq=unchecked(snapshot[37]-snapshot[9]);
+                uint step=snapshot[40];
+                if(valid && snapshot[37]==snapshot[38] && step<=262144*9/10 && snapshot[32]==snapshot[8]){
+                    const ulong denom=262144UL*68;
+                    raw=(int)((step*6000UL*30+denom/2)/denom);
+                }
+            }
+            Diagnostic(time,(int)snapshot[5],valid,(int)duty,state,snapshot[7],snapshot[8],snapshot[9],seq,raw);
+        }
+        uint nextDebug;
         uint[] part;
         uint? baseline, previous;
         uint firstCount,firstStamp,firstGap;

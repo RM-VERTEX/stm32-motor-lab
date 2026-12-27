@@ -1,10 +1,10 @@
-param([switch]$Test,[string]$OutputName='MotorLab-1.1.1.exe')
+param([switch]$Test,[string]$OutputName='MotorLab-1.1.6.exe')
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $fx 'csc.exe'
 $base = @('/nologo','/codepage:65001','/optimize+','/utf8output','Analysis.cs','Encoder.cs','Simulation.cs','Probe.cs','ProbeLink.cs')
-$ui = @("/r:$fx\WPF\PresentationCore.dll","/r:$fx\WPF\PresentationFramework.dll",
+$ui = @("/r:System.IO.Compression.dll","/r:$fx\WPF\PresentationCore.dll","/r:$fx\WPF\PresentationFramework.dll",
         "/r:$fx\WPF\WindowsBase.dll","/r:$fx\System.Xaml.dll",'/resource:Panel.xaml,Panel.xaml',
         'Station.cs','Scope.cs','App.cs','Files.cs')
 function Invoke-CheckedCommand([string]$Program, [string[]]$Arguments){
