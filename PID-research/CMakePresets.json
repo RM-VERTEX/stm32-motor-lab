@@ -2,6 +2,11 @@
     "version": 3,
     "configurePresets": [
         {
+            "name": "PushRun",
+            "inherits": "Debug",
+            "cacheVariables": {"ENCODER_PUSH_RUN": "ON"}
+        },
+        {
             "name": "default",
             "hidden": true,
             "generator": "Ninja",
@@ -26,6 +31,7 @@
         }
     ],
     "buildPresets": [
+        {"name": "PushRun", "configurePreset": "PushRun"},
         {
             "name": "Debug",
             "configurePreset": "Debug"

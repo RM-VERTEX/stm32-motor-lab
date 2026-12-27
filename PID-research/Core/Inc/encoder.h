@@ -6,9 +6,14 @@
 
 /* 只读测速。JY-ME01 的 RX 接 PA9，TX 接 PA10。与 USART1 的设置一致。
  * 当前 9600、Modbus 问答，只读 0xD5 和 0xD6，不写编码器寄存器。 */
+#if defined(ENCODER_PUSH_TEST) || defined(ENCODER_PUSH_RUN)
+#define encoderBaud       115200
+#define encoderPushMode   1
+#else
 #define encoderBaud       9600
+#define encoderPushMode   0
+#endif
 #define encoderId         0      /* 从站地址 0..254，须与实物一致 */
-#define encoderPushMode   0      /* 0 问答。1 仅适用于已配置为 10 ms 主动回传的模块 */
 #define encoderTeeth      30     /* 编码器端齿数，1..255 */
 #define wheelTeeth        68     /* 车轮端齿数，1..255 */
 
@@ -58,7 +63,7 @@ typedef enum {
 
 extern volatile SpeedState speedState;
 extern volatile bool speedValid;
-extern volatile int speed;              /* 车轮转速大小，单位 RPM。无效时清零 */
+extern volatile int speed;              /* RPM。无效时可能短暂保留估算，仅用于上位机显示 */
 extern volatile uint32_t angleCount;    /* 最新有效角度计数，0..262143 对应一圈 */
 extern volatile uint32_t sampleGapMs;   /* 相邻有效应答接收间隔，毫秒。第一帧为 0 */
 extern volatile uint32_t encoderErrors; /* 通信错误累计次数，不含估算歧义 */

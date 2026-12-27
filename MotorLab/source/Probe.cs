@@ -87,7 +87,7 @@ namespace MotorLab {
         readonly bool debug;
         public ProbeData(bool debug=false) {
             this.debug=debug;
-            flash=new byte[debug ? 20044 : 0x2E04];
+            flash=new byte[debug ? 20292 : 0x2E04];
         }
         int written;
         public bool Verified {get;private set;}
@@ -118,7 +118,9 @@ namespace MotorLab {
                 }
                 if(written==flash.Length) {
                     using(var sha=SHA256.Create())
-                        Verified=debug ? (driveLayout=BitConverter.ToString(sha.ComputeHash(flash)).Replace("-","")==DriveImage) ||
+                        Verified=debug ? (driveLayout=(pushRun=BitConverter.ToString(sha.ComputeHash(flash,0,19844)).Replace("-","")=="DF336569EAC0D0FD04F462BC965485ACC87EE4B2BE666BA7543A4F0D20EA5EE2") ||
+                            (pushTest=BitConverter.ToString(sha.ComputeHash(flash,0,19628)).Replace("-","")=="70C106A273E044E05F154BBD45A25F6BAE47F4A2670E9FE98606A0BE01AB3795") || BitConverter.ToString(sha.ComputeHash(flash)).Replace("-","")=="1971E0EDC6598B278F8A07428BA21D3387C960144D53CF1EEC9D6BC5765E6909" ||
+                            BitConverter.ToString(sha.ComputeHash(flash,0,20044)).Replace("-","")==DriveImage) ||
                             BitConverter.ToString(sha.ComputeHash(flash,0,19884)).Replace("-","")==DebugImage :
                             BitConverter.ToString(sha.ComputeHash(flash)).Replace("-","")==KnownImage ||
                             BitConverter.ToString(sha.ComputeHash(flash,0,LocalSize)).Replace("-","")==LocalImage;
@@ -146,15 +148,17 @@ namespace MotorLab {
         }
         // Debug 连续读取 76 字节，时间戳位于末行第三个字。
                 internal Action<long,int,bool,int> Telemetry;
-                // Extended layout verified against the 20044-byte Debug ELF and its map.
+                // Extended layout verified against both drive Debug ELF maps.
         internal Action<long,int,bool,int,uint,uint,uint,uint,uint?,int?> Diagnostic {get;set;}
-        bool driveLayout;
-        readonly uint[] snapshot=new uint[41];
+        int emptyReads;
+        bool driveLayout, pushTest, pushRun;
+        bool ValidGap(uint gap){return (pushTest || pushRun) ? gap>=8 && gap<=12 : gap>=23 && gap<=32;}
+        readonly uint[] snapshot=new uint[66];
         int index;
         uint? lastTick;
         long time;
         void ReadSpeed(uint address,string[] words){
-            int length=Diagnostic==null?26:41;
+            int length=Diagnostic==null?26:66;
             if(!debug || address!=0x200000D0+4*index || words.Length!=Math.Min(4,length-index))
                 throw new InvalidDataException("测速数据不完整，请重新连接。");
             foreach(string word in words)snapshot[index++]=Word(word);
@@ -162,6 +166,11 @@ namespace MotorLab {
             index=0;
             uint tick=snapshot[25], duty=snapshot[0];
             if(duty>60)throw new InvalidDataException("PWM 数据异常。");
+            if((pushTest || pushRun) && snapshot[7]==0 && time==0 && Diagnostic!=null){
+                
+                if(++emptyReads>50)throw new InvalidDataException(pushRun?"运行版未收到连续 10 ms 角度帧，请检查编码器配置。":snapshot[62]==0?"115200 未收到数据，请检查模块主动输出设置。":"已收到串口字节，未识别连续 10 ms 角度帧，请核对协议。");
+                return;
+            }
             if(lastTick.HasValue){
                 uint delta=unchecked(tick-lastTick.Value);
                 if(delta==0)return;
@@ -169,7 +178,7 @@ namespace MotorLab {
                 time+=delta;
             }
             lastTick=tick;
-            bool valid=(snapshot[6]&255)==1 && snapshot[7]>=23 && snapshot[7]<=32;
+            bool valid=(snapshot[6]&255)==1 && ValidGap(snapshot[7]);
             if(Diagnostic==null){Telemetry(time,(int)snapshot[5],valid,(int)duty);return;}
             uint state=(snapshot[6]>>8)&255;
             uint? seq=null;
@@ -177,8 +186,8 @@ namespace MotorLab {
             if(driveLayout){
                 // version advances both on new angles and on loseSample().
                 seq=unchecked(snapshot[37]-snapshot[9]);
-                uint step=snapshot[40];
-                if(valid && snapshot[37]==snapshot[38] && step<=262144*9/10 && snapshot[32]==snapshot[8]){
+                uint step=snapshot[pushTest?65:40];
+                if(valid && snapshot[37]==snapshot[pushTest?63:38] && step<=262144*9/10 && snapshot[32]==snapshot[8]){
                     const ulong denom=262144UL*68;
                     raw=(int)((step*6000UL*30+denom/2)/denom);
                 }
@@ -201,7 +210,7 @@ namespace MotorLab {
             paired=false;
             // 两次读取之间有中断更新时跳过这一对，不能拼接不同时刻的字段。
             if(firstCount!=count || firstStamp!=stamp || firstGap!=gap || gap==0)return;
-            if(gap<23 || gap>32)throw new InvalidDataException("编码器实际采样周期不符合此版固件。");
+            if(!ValidGap(gap))throw new InvalidDataException("编码器实际采样周期不符合此版固件。");
             if(previous.HasValue) {
                 uint dt=unchecked(stamp-previous.Value);
                 if(dt==0)return;
@@ -213,3 +222,4 @@ namespace MotorLab {
         }
     }
 }
+

@@ -53,6 +53,7 @@ const cap=computed(()=>Math.min(100,Math.floor(cfg.limit*100/cfg.bus+1e-9)))
 const rows=shallowRef([]),last=shallowRef({}),handState=ref({}),results=ref([]),page=ref(1),stats=reactive({...initial,min:Infinity,max:0,sum:0,n:0})
 const factor=computed(()=>cfg.a*68/(cfg.b*30)),fmt=(v,d=2)=>Number.isFinite(v)?Number(v.toFixed(d)).toString():'—'
 const rpm=r=>r.valid?r.rpm*factor.value:null
+const displayRpm=r=>r.held?r.rpm*factor.value:rpm(r)
 const velocity=r=>r.valid&&cfg.c?rpm(r)*cfg.c/60000:null
 const ms=r=>r.ms==null?'—':(r.ms/1000).toFixed(2)
 const logsText=computed(()=>logs.value.join('\n'))
@@ -83,6 +84,7 @@ function add(r){
  if(r.angle!=null){
    const event=diagnose(r,buffer.at(-1),stats)
    if(event)note(event)
+   if(!r.valid&&!r.held&&buffer.at(-1)?.held) ElMessage.warning('测速持续无效，已停止补值')
  }
  if(!buffer.length)note('开始接收数据')
  if(r.valid){stats.n++;stats.sum+=r.rpm;stats.min=Math.min(stats.min,r.rpm);stats.max=Math.max(stats.max,r.rpm)}
@@ -148,7 +150,7 @@ async function analyze(file){
    const data=text.trim().split(/\r?\n/).slice(1).map(l=>l.split(',').map((x,i)=>i>=10&&x===''?null:Number(x)))
    if(!data.length||data.some((v,i)=>v.length<4||!v.slice(0,4).every(Number.isFinite)||v[0]<0||i&&v[0]<=data[i-1][0]))return fail('测速记录格式错误')
    clear();results.value=[]
-   data.forEach(v=>add({ms:v[0],deg:v[2]?v[1]:null,pwm:v[3],imported:true,...([10,12,13,14].every(i=>Number.isFinite(v[i]))?{rpm:v[1],valid:!!v[2],angle:v[10],raw:v[11],gap:v[12],state:v[13],errors:v[14],seq:v[15]}:{})}))
+   data.forEach(v=>add({ms:v[0],deg:v[2]?v[1]:null,pwm:v[3],imported:true,...([10,12,13,14].every(i=>Number.isFinite(v[i]))?{rpm:v[2]?v[1]:(Number.isFinite(v[18])?v[18]:0),valid:!!v[2],angle:v[10],raw:v[11],gap:v[12],state:v[13],errors:v[14],seq:v[15]}:{})}))
    sync();note('已载入转速记录 '+file.name);return
  }
  busy.value=true
@@ -160,8 +162,8 @@ async function analyze(file){
 function save(text,csv=false){send('save',{text,dir:csv?1:0},()=>ElMessage.success('已保存'))}
 function exportRows(){
  const snapshot=buffer
- let header=speedMode.value?'elapsed_ms,wheel_rpm,speed_valid,pwm_percent,m_s,km_h,board_rpm,encoder_teeth,wheel_teeth,circumference_mm,angle_count,raw_wheel_rpm,gap_ms,state,encoder_errors,seq,missed,reason':hand.value?'ms,angleCount,degrees':last.value.imported?'elapsed_ms,wheel_rpm,speed_valid,pwm_percent':'ms,angleCount,pwmPercent,source'
- const body=snapshot.map(r=>speedMode.value?[r.ms,rpm(r),+r.valid,r.pwm,velocity(r),r.valid&&cfg.c?velocity(r)*3.6:null,r.valid?r.rpm:null,cfg.a,cfg.b,cfg.c,r.angle,r.raw==null?null:r.raw*factor.value,r.gap,r.state,r.errors,r.seq,r.missed,r.reason]:hand.value?[r.ms,r.count,r.deg]:r.imported?[r.ms,r.deg,+(r.deg!=null),r.pwm]:[r.ms,r.count,r.pwm,mode.value===1||results.value.find(x=>x.dir===Math.sign(r.pwm))?.demo?'DEMO':'FILE'])
+ let header=speedMode.value?'elapsed_ms,wheel_rpm,speed_valid,pwm_percent,m_s,km_h,board_rpm,encoder_teeth,wheel_teeth,circumference_mm,angle_count,raw_wheel_rpm,gap_ms,state,encoder_errors,seq,missed,reason,estimated_wheel_rpm':hand.value?'ms,angleCount,degrees':last.value.imported?'elapsed_ms,wheel_rpm,speed_valid,pwm_percent':'ms,angleCount,pwmPercent,source'
+ const body=snapshot.map(r=>speedMode.value?[r.ms,rpm(r),+r.valid,r.pwm,velocity(r),r.valid&&cfg.c?velocity(r)*3.6:null,r.valid?r.rpm:null,cfg.a,cfg.b,cfg.c,r.angle,r.raw==null?null:r.raw*factor.value,r.gap,r.state,r.errors,r.seq,r.missed,r.reason,r.held?displayRpm(r):null]:hand.value?[r.ms,r.count,r.deg]:r.imported?[r.ms,r.deg,+(r.deg!=null),r.pwm]:[r.ms,r.count,r.pwm,mode.value===1||results.value.find(x=>x.dir===Math.sign(r.pwm))?.demo?'DEMO':'FILE'])
  save([header,...body.map(r=>r.join(','))].join('\r\n'),true)
 }
 function sync(){
@@ -177,7 +179,7 @@ function drawTable(){
  if(!hand.value)headers.push('PWM %')
  const offset=(page.value-1)*pageSize
  const data=rows.value.slice(offset,offset+pageSize).map(r=>{
-   const values=[r.ms,fmt(speed?rpm(r):r.deg)]
+   const values=[r.ms,(r.held?'估 ':'')+fmt(speed?displayRpm(r):r.held?r.rpm:r.deg)]
    if(speed)values.push(fmt(velocity(r),3),velocity(r)==null?'—':fmt(velocity(r)*3.6))
    else if(!imported)values.push(r.count)
    if(!hand.value)values.push(fmt(r.pwm))
@@ -208,14 +210,15 @@ function plot(){
  const lines=[[],[]]
  slice.forEach((r,k)=>{
    if(k&&r.ms-slice[k-1].ms>300)lines.forEach(l=>l.push([r.ms-1,null]))
-   lines[0].push([r.ms,speedMode.value?rpm(r):r.deg]);lines[1].push([r.ms,r.pwm])
+   const value=[r.ms,speedMode.value?displayRpm(r):r.held?r.rpm:r.deg]
+   lines[0].push(r.held?{value,symbol:'circle',symbolSize:7,itemStyle:{color:'#ed7345'}}:value);lines[1].push([r.ms,r.pwm])
  })
  chart.setOption({animation:false,textStyle:{fontFamily:"MiSans"},color:dark.value?['#40a9fa','#ffac32']:['#2065ed','#e99518'],grid:{left:60,right:60,top:45,bottom:35},
  legend:{textStyle:{color:dark.value?'#dce6f7':'#42516b'},left:14,top:4,icon:'roundRect',itemWidth:16,itemHeight:4},
- tooltip:{borderColor:dark.value?'#394551':'#dde5ef',backgroundColor:dark.value?'#1b2129':'#fff',textStyle:{color:dark.value?'#ecf3ff':'#263552'},trigger:'axis',confine:true,renderMode:'richText',formatter:p=>p.length?ms({ms:p[0].value[0]})+' s\n'+p.map(s=>s.seriesName+'   '+fmt(s.value[1])).join('\n'):''},
+ tooltip:{borderColor:dark.value?'#394551':'#dde5ef',backgroundColor:dark.value?'#1b2129':'#fff',textStyle:{color:dark.value?'#ecf3ff':'#263552'},trigger:'axis',confine:true,renderMode:'richText',formatter:p=>p.length?ms({ms:p[0].value[0]})+' s\n'+p.map(s=>s.seriesName+(s.data?.symbol?' (估算) ':'   ')+fmt(s.value[1])).join('\n'):''},
  xAxis:{type:'value',min:end-span,max:end,interval:span/4,axisLabel:{formatter:v=>v===end?'末帧':(v-end)/1000+' s',color:dark.value?'#9eacbc':'#78879e'},splitLine:{show:false},axisLine:{show:false}},
  yAxis:[{type:'value',position:'left',axisLabel:{color:dark.value?'#9eacbc':'#65768d'},axisLine:{onZero:false,show:false},axisTick:{show:false},min:speedMode.value?0:undefined,splitLine:{lineStyle:{color:dark.value?'#303944':'#edf1f6'}}},{type:'value',position:'right',axisLine:{onZero:false},min:speedMode.value?0:-100,max:100,axisLabel:{color:dark.value?'#9eacbc':'#65768d',formatter:'{value}%'},splitLine:{show:false},show:!hand.value}],
- series:lines.slice(0,hand.value?1:2).map((data,j)=>({name:j?'PWM %':primary,type:'line',data,yAxisIndex:j,showSymbol:false,smooth:j?false:cfg.smooth ? .35 : false,step:j?'end':false,lineStyle:{width:2},areaStyle:j?undefined:{opacity:.05}}))},{replaceMerge:['series']})
+ series:lines.slice(0,hand.value?1:2).map((data,j)=>({name:j?'PWM %':primary,type:'line',data,yAxisIndex:j,showSymbol:!j,symbolSize:0,smooth:j?false:cfg.smooth ? .35 : false,step:j?'end':false,lineStyle:{width:2},areaStyle:j?undefined:{opacity:.05}}))},{replaceMerge:['series']})
 }
 watch(()=>[cfg.a,cfg.b,cfg.c,cfg.seconds,cfg.smooth],()=>{plot();note('换算 '+cfg.a+' / '+cfg.b+' 齿 · '+(cfg.c||'—')+' mm · '+cfg.seconds+' 秒')})
 watch(page,()=>{if(tab.value==='采样记录')plot()})
@@ -311,7 +314,7 @@ onUnmounted(()=>{clearInterval(wallClock);system.removeEventListener('change',sy
 <path d="M21 83 A45 45 0 1 1 89 83" pathLength="100" stroke="var(--edge)"/>
 <path d="M21 83 A45 45 0 1 1 89 83" pathLength="100" stroke="var(--accent)" :stroke-dasharray="(last.pwm??0)+' 100'"/>
 </svg><strong>{{fmt(last.pwm)}}</strong><small>PWM %</small></section>
-<section><label>{{speedMode||last.imported?'车轮转速':'累计角度'}}</label><strong>{{fmt(speedMode?rpm(last):last.deg)}} <small>{{speedMode||last.imported?'RPM':'°'}}</small></strong></section>
+<section><label>{{speedMode||last.imported?'车轮转速':'累计角度'}}</label><strong>{{last.held?'≈':''}}{{fmt(speedMode?displayRpm(last):last.held?last.rpm:last.deg)}} <small>{{speedMode||last.imported?'RPM':'°'}}</small></strong></section>
 <section><label>{{speedMode?'估算车速':hand?'编码器计数':'平均电压'}}</label><strong>{{speedMode?fmt(velocity(last),3):hand?last.count??'—':fmt(Math.abs(last.pwm)*cfg.bus/100)}} <small>{{speedMode?'m/s':hand?'cnt':'V'}}</small></strong><p v-if="speedMode">{{velocity(last)!=null?fmt(velocity(last)*3.6):'—'}} km/h</p></section>
 <section v-if="!speedMode"><label>{{hand?'正转识别':'PWM 占空比'}}</label><strong>{{hand?(handState.forward?'已通过':'等待'):fmt(last.pwm)}} <small v-if="!hand">%</small></strong></section>
 <section><label>{{hand?'反转识别':'采样时长'}}</label><strong>{{hand?(handState.reverse?'已通过':'等待'):ms(last)}} <small v-if="!hand">s</small></strong><p>{{speedMode?stats.n+' / ':''}}{{last.ms!=null?buffer.length:0}} 帧</p></section>
@@ -327,7 +330,7 @@ onUnmounted(()=>{clearInterval(wallClock);system.removeEventListener('change',sy
 </div>
 <div class="plot" :class="{diagnostic:tab==='诊断',tableplot:tab==='采样记录'}"><div ref="chartEl" class="canvas"></div><span v-if="!rows.length && tab==='波形'">{{['点击左侧「连接并采集」查看实时波形','选择左侧正转或反转，开始模拟','断开电机动力后连接设备','从左侧导入 CSV 记录'][mode]}}</span></div>
 <template v-if="tab==='采样记录'"><el-pagination v-model:current-page="page" :page-size="pageSize" :total="rows.length" layout="prev,pager,next"/></template>
-<footer v-if="speedMode">有效转速 · 最小 {{fmt(stats.min*factor)}}　 均值 {{fmt(stats.sum/stats.n*factor)}}　 最大 {{stats.n?fmt(stats.max*factor):'—'}} RPM <b v-if="last.valid===false">当前测速无效</b></footer>
+<footer v-if="speedMode">有效转速 · 最小 {{fmt(stats.min*factor)}}　 均值 {{fmt(stats.sum/stats.n*factor)}}　 最大 {{stats.n?fmt(stats.max*factor):'—'}} RPM <b v-if="last.valid===false">{{last.held?'短时估算 · 未计入统计':'测速异常 · 无有效读数'}}</b></footer>
 <footer v-else-if="hand">{{handState.reverse?'双向已识别，请人工复核是否有卡滞':'缓慢手转，避免跳圈。'}}</footer>
 </section>
 <section v-if="results.length" class="result"><div class="bar"><h3>起转分析</h3><el-button link type="primary" @click="save(JSON.stringify(results,null,2))">导出报告</el-button></div>

@@ -1,10 +1,11 @@
 export const initial={missed:0,expected:0,invalid:0,added:0,event:''}
 export function diagnose(r,prev,s){
+ const fast=r.gap>=8&&r.gap<=12
  const dt=prev?r.ms-prev.ms:0, reasons=[]
  if(dt>300) reasons.push('读取间隔 '+dt+' ms')
  if(r.seq!=null){
    const delta=prev?.seq==null?1:(r.seq-prev.seq)>>>0
-   if(delta>0 && delta<=Math.ceil(dt/15)+2){
+   if(delta>0 && delta<=Math.ceil(dt/(fast?8:15))+2){
      r.missed=delta-1
      s.expected+=delta
      s.missed+=r.missed
@@ -12,15 +13,17 @@ export function diagnose(r,prev,s){
  }
  r.degrees=r.angle*360/262144
  if(!r.valid){
+   r.held=(r.state===0||r.state===3)&&r.rpm>0&&(fast||r.gap>=23&&r.gap<=32)
    s.invalid++
    reasons.push(({0:'收集角度中',3:'转速待确认',4:'编码器通信异常'})[r.state]||
-      (r.gap<23||r.gap>32?'采样间隔异常':'转速无效'))
+      (!fast&&(r.gap<23||r.gap>32)?'采样间隔异常':'转速无效'))
  }
  if(prev && r.errors>prev.errors){
    const n=r.errors-prev.errors
    s.added+=n
    reasons.push('期间通信错误 +'+n)
  }
+ if(r.held) reasons.push('短时估算')
  r.reason=reasons.join(' · ')
  if(r.reason && r.reason!==prev?.reason){
    s.event=(r.ms/1000).toFixed(3)+' s  '+r.reason

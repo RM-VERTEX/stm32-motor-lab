@@ -19,10 +19,10 @@ cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo
 if($LASTEXITCODE){throw 'Tauri build failed'}
 & node_modules/.bin/tauri.cmd bundle -b nsis
 if($LASTEXITCODE){throw 'NSIS build failed'}
-New-Item -ItemType Directory -Force release/MotorLab-2.3.0 | Out-Null
+New-Item -ItemType Directory -Force release/MotorLab-2.3.6 | Out-Null
 Copy-Item src-tauri/target/release/bundle/nsis/*-setup.exe release -Force
-Copy-Item src-tauri/target/release/motorlab.exe release/MotorLab-2.3.0 -Force
-if(Test-Path src-tauri/target/release/WebView2Loader.dll){Copy-Item src-tauri/target/release/WebView2Loader.dll release/MotorLab-2.3.0 -Force}
-Compress-Archive release/MotorLab-2.3.0 release/MotorLab-2.3.0-portable.zip -Force
+Copy-Item src-tauri/target/release/motorlab.exe release/MotorLab-2.3.6 -Force
+if(Test-Path src-tauri/target/release/WebView2Loader.dll){Copy-Item src-tauri/target/release/WebView2Loader.dll release/MotorLab-2.3.6 -Force}
+Compress-Archive release/MotorLab-2.3.6 release/MotorLab-2.3.6-portable.zip -Force
 
 

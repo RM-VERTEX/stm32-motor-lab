@@ -27,9 +27,9 @@ namespace MotorLab {
         internal Action<long,int,bool,int,uint,uint,uint,uint,uint?,int?> Diagnostic {get;set;}
         internal static string Script(string sn,bool debug=false,bool monitor=false,bool extended=false){
             if(!serial.IsMatch(sn))throw new InvalidDataException("无法确定 ST-Link 序列号。");
-            string sample=extended ? "-r32 0x200000D0 164\r\n" : monitor ? "-r32 0x200000D0 104\r\n" : debug ? "-r32 0x200000EC 76\r\n" : "-r32 0x2000001C 20\r\n";
+            string sample=extended ? "-r32 0x200000D0 264\r\n" : monitor ? "-r32 0x200000D0 104\r\n" : debug ? "-r32 0x200000EC 76\r\n" : "-r32 0x2000001C 20\r\n";
             return "-c port=SWD mode=HOTPLUG sn="+sn+"\r\n"+
-                "-r32 0x08000000 "+(debug ? "20044" : "0x2E04")+"\r\n"+
+                "-r32 0x08000000 "+(debug ? "20292" : "0x2E04")+"\r\n"+
                 "#Start\r\nfor(#i=0;#i<5000;#i=#i+1)\r\n{\r\n"+
                 sample+(monitor ? "" : sample)+"#Delay(24)\r\n}\r\n#End\r\n";
         }
@@ -86,7 +86,7 @@ namespace MotorLab {
                 // 向量表仅用于选择读取布局，仍需完整固件校验。
                 bool debug=false;
                 Execute(tool,"-c port=SWD mode=HOTPLUG sn="+sn+" -r32 0x08000000 8",Path.GetDirectoryName(tool),line=>{
-                    if(Regex.IsMatch(line,@"^\s*0x08000000\s*:\s*20005000\s+08002EDD\b",RegexOptions.IgnoreCase))debug=true;
+                    if(Regex.IsMatch(line,@"^\s*0x08000000\s*:\s*20005000\s+08002E(?:DD|71|D9)\b",RegexOptions.IgnoreCase))debug=true;
                 },()=>clock.ElapsedMilliseconds>8000);
                 if(stopped)return;
                 if((Telemetry!=null || Diagnostic!=null) && !debug)throw new IOException("测速需要已适配的 VS Code Debug 固件。");

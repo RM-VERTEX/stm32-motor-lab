@@ -1,6 +1,6 @@
 {
   "productName": "MotorLab",
-  "version": "2.3.0",
+  "version": "2.3.6",
   "identifier": "cn.motorlab.desktop",
   "build": {
     "frontendDist": "../dist",

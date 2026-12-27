@@ -99,3 +99,8 @@ html.dark{
 :root:not(.dark) .el-button--primary:not(.is-link):not(:disabled),:root:not(.dark) .download:not(:disabled){background:var(--accent);color:white;border-color:var(--accent)}
 :root:not(.dark) .el-button--primary:not(.is-link):not(:disabled):hover,:root:not(.dark) .download:not(:disabled):hover{background:#3578f7}
 :root .chart .plot.diagnostic:not(.tableplot){min-height:310px}.diagnostic-info{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--muted)}.diagnostic-info span{color:var(--accent)}
+
+/* Keep the moving thumb distinct from the stationary rail in either theme. */
+:root header nav.segments .slider,:root .smallSwitch .slider{background:color-mix(in srgb,var(--accent) 23%,var(--panel))}
+:root:not(.dark) header nav.segments .slider,:root:not(.dark) .smallSwitch .slider{background:#d6e6ff}
+:root .smallSwitch .slider{box-shadow:inset 0 -2px var(--accent)}
