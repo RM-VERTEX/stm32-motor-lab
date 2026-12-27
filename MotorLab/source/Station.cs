@@ -1,3 +1,5 @@
+using Line=System.Windows.Shapes.Line;
+using Ellipse=System.Windows.Shapes.Ellipse;
 using System;
 using System.Linq;
 using System.IO;
@@ -15,7 +17,7 @@ using System.Windows.Markup;
 using Microsoft.Win32;
 
 namespace MotorLab {
-    enum Mode {Demo, Live, File}
+    enum Mode {Demo, SpeedView, Live, File}
     enum Phase {Ready, Hand, Review, Scan, Paused, Done, Fault}
 
     sealed partial class Station {
@@ -57,8 +59,10 @@ namespace MotorLab {
         static string Dir(int d){return d>0?"正转":"反转";}
         string Source {get{return IsDemo?"模拟演练":IsLive?(ViaProbe?"SWD 自检":"串口自检"):demoFile==true?"示例文件":"记录分析";}}
         static readonly UTF8Encoding Utf8=new UTF8Encoding(true);
+        List<Sample> forwardSamples, reverseSamples;
         readonly List<string> notes=new List<string>();
 
+        readonly SpeedMonitor speedPage;
         public Station(Window owner) {
             window=owner;
             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))
@@ -71,6 +75,7 @@ namespace MotorLab {
                 B(item.ToString()).Click+=delegate {if(target!=mode && AllowReset()) Reset(target);};
             }
             B("Reset").Click+=delegate{if(AllowReset())Reset(mode);};
+            speedPage=new SpeedMonitor(window,Root);
             B("Refresh").Click+=delegate{Ports();};
             B("Go").Click+=delegate{Run(Next);};
             B("Stop").Click+=delegate{Cancel();};
@@ -187,11 +192,13 @@ namespace MotorLab {
         }
 
         bool AllowReset(){
+            if(mode==Mode.SpeedView)return true;
             if(Busy)return false;
             return CanEdit || MessageBox.Show(window,"本次检查和记录将清空。需要保留时请先导出。","清空当前记录？",
                 MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)==MessageBoxResult.OK;
         }
         public void Disconnect(){
+            if(speedPage!=null)speedPage.StopReading();
             timer.Stop();
             var current=link;
             link=null;
@@ -201,8 +208,15 @@ namespace MotorLab {
         void Reset(Mode target){
             updating=true;
             Disconnect();
+            Show("SpeedPanel",target==Mode.SpeedView);
+            Show("MainPanel",target!=Mode.SpeedView);
             mode=target; phase=Phase.Ready; dir=1;inputError=false;
-            hand=null; simulation=null; forward=reverse=null; demoFile=null;
+            if(mode==Mode.SpeedView){
+                updating=false;
+                Refresh();
+                return;
+            }
+            hand=null; simulation=null; forwardSamples=reverseSamples=null;forward=reverse=null; demoFile=null;
             Box("Smooth").IsChecked=Box("Isolated").IsChecked=false;
             Input("Rating").Text=IsDemo?"12":"";
             Input("Supply").Text=IsDemo?"9":"";
@@ -312,6 +326,10 @@ namespace MotorLab {
                 b.Background=mode==id?Brushes.White:Brushes.Transparent;
                 b.Foreground=Ink(mode==id?"1858DC":"52677F");
             }
+            if(mode==Mode.SpeedView){
+                T("Status").Text="实时测速    /    ST-Link · SWD 只读";
+                return;
+            }
             bool plus=hand!=null && hand.Forward, minus=hand!=null && hand.Reverse;
             T("Plus").Text=plus?"●  正转已识别":"○  正转待检测";
             T("Minus").Text=minus?"●  反转已识别":"○  反转待检测";
@@ -319,9 +337,11 @@ namespace MotorLab {
             T("Minus").Foreground=Ink(minus?"087D6F":"637991");
             Box("Smooth").IsEnabled=phase==Phase.Review && plus && minus;
             Summary("F",forward,plus); Summary("R",reverse,minus);
+
             B("Stop").IsEnabled=Busy || phase==Phase.Review || phase==Phase.Paused;
             B("Reset").IsEnabled=!Busy;
             B("Export").IsEnabled=!Busy && !CanEdit;
+            B("Raw").Content=HasPair?"导出双向采样":"导出采样";
             B("Raw").IsEnabled=!Busy && !CanEdit && scope.Points.Count>0;
             C<StackPanel>("Form").IsEnabled=CanEdit;
             T("ModeBadge").Text=IsLive?(link!=null?(latest==0?"正在连接":ViaProbe?"SWD 采集中":"串口采集中"):
@@ -371,7 +391,7 @@ namespace MotorLab {
                 if(!AllowReset())return;
                 // 复查时保留当前配置，断电、转动和机械确认必须重新完成。
                 phase=Phase.Ready;dir=1;hand=null;simulation=null;
-                forward=reverse=null;demoFile=null;
+                forwardSamples=reverseSamples=null;forward=reverse=null;demoFile=null;
                 notes.Clear();C<StackPanel>("Events").Children.Clear();
                 NewScope();Log("复查","保留本次配置。请检查故障原因并重新自检。");Refresh();
                 return;
@@ -491,6 +511,7 @@ namespace MotorLab {
                 if(!more) {
                     timer.Stop();
                     if(!scan.Minimum.HasValue){Abort("首档未确认起转。请检查反馈和机械状态，禁止自动重试。");return;}
+                    if(dir>0)forwardSamples=scope.Points;else reverseSamples=scope.Points;
                     phase=Phase.Paused;Refresh();
                 }
             }catch(Exception ex){Abort(ex.Message);}
@@ -501,6 +522,7 @@ namespace MotorLab {
                 (over?"（超平均上限）":"")+"   ·   "+r.Degrees.ToString("0.0")+"°   ·   "+r.Ms+" ms",!r.Started||over);
         }
         public void Cancel(){
+            if(mode==Mode.SpeedView){speedPage.StopReading();return;}
             if(B("Stop").IsEnabled)Abort(IsLive?"用户已停止采集。":"用户停止演练，未自动重试。");
         }
         void Abort(string reason){
@@ -515,4 +537,323 @@ namespace MotorLab {
             Refresh();
         }
     }
+
+    internal sealed class SpeedMonitor {
+        sealed class Calibration {
+            public int pinion=30,wheel=68;
+            public double mm;
+            // The board already reports wheel RPM for a 30:68 gear pair.
+            public double Factor {get{return 68.0*pinion/(30.0*wheel);}}
+        }
+        readonly Calibration cal=new Calibration();
+        readonly Queue<string> events=new Queue<string>();
+        long nextReport;
+        void Note(string kind,string detail){
+            string entry=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff")+"  ["+kind+"]  "+detail;
+            events.Enqueue(entry);
+            bool trim=events.Count>2000;
+            if(trim)events.Dequeue();
+            var box=Get<TextBox>("EventText");
+            bool follow=box.Visibility!=Visibility.Visible || box.VerticalOffset>=box.ExtentHeight-box.ViewportHeight-2;
+            if(trim)box.Text=String.Join(Environment.NewLine,events)+Environment.NewLine;
+            else box.AppendText(entry+Environment.NewLine);
+            if(follow && box.Visibility==Visibility.Visible)box.ScrollToEnd();
+            T("Recent").Text=detail;T("Recent").ToolTip=entry;
+            T("Recent").Foreground=kind=="异常"?Brushes.Firebrick:Blue;
+            B("SaveEvents").IsEnabled=B("ClearEvents").IsEnabled=true;
+        }
+        void SetupEvents(){
+            var box=Get<TextBox>("EventText");
+            B("Events").ToolTip="本次运行最近 2000 条，退出前可导出 TXT";
+            B("Events").Click+=delegate{
+                bool show=box.Visibility!=Visibility.Visible;
+                box.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+                B("Events").Content=show?"▾  运行日志":"▸  运行日志";
+                if(show)box.Dispatcher.BeginInvoke(new Action(box.ScrollToEnd));
+            };
+            B("ClearEvents").Click+=delegate{
+                if(MessageBox.Show(owner,"清空运行日志？采样记录将保留。","运行日志",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                events.Clear();box.Clear();T("Recent").Text="暂无日志";T("Recent").ToolTip=null;
+                B("SaveEvents").IsEnabled=B("ClearEvents").IsEnabled=false;
+            };
+            B("SaveEvents").Click+=delegate{
+                var d=new SaveFileDialog{Filter="文本日志|*.txt",FileName="MotorLab-log-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".txt"};
+                if(d.ShowDialog(owner)!=true)return;
+                try{File.WriteAllLines(d.FileName,events.ToArray(),Encoding.UTF8);Note("导出","运行日志已保存");}
+                catch(Exception ex){Note("异常","日志保存失败："+ex.Message);}
+            };
+        }
+        void Configure(){
+            int a,b;double c=0;
+            string s=Get<TextBox>("Circ").Text.Trim();
+            var hint=T("Gear");
+            hint.Foreground=Brushes.Firebrick;
+            if(!Int32.TryParse(Get<TextBox>("Pinion").Text,out a)||!Int32.TryParse(Get<TextBox>("Wheel").Text,out b)||a<1||a>255||b<1||b>255){
+                hint.Text="齿数需为 1–255 的整数，沿用上次参数。";return;
+            }
+            if(s!="" && (!Double.TryParse(s,System.Globalization.NumberStyles.AllowDecimalPoint,System.Globalization.CultureInfo.InvariantCulture,out c)||!(c>0))){
+                hint.Text="周长须为正数，沿用上次参数。";return;
+            }
+            cal.pinion=a;cal.wheel=b;cal.mm=c;
+            Note("换算","编码器 "+a+" 齿，车轮 "+b+" 齿，轮周长 "+(c>0?c+" mm":"未设置"));
+            hint.Foreground=Blue;
+            hint.Text="传动比  "+((double)b/a).ToString("0.###")+" : 1"+(c==0?"\n填入周长显示车速":"");
+            if(rows.Count>0)RefreshSpeed(link!=null && !waiting);
+            table.Items.Refresh();Draw();
+        }
+        void RefreshSpeed(bool current){
+            var r=rows[rows.Count-1];
+            if(current){
+                T("Speed").Text=r.Speed+" RPM";
+                T("Stats").Text=!r.valid?"测速无效":cal.mm==0?"待填写车轮周长":r.Mps+" m/s · "+r.Kph+" km/h";
+            }
+            double f=cal.Factor;
+            if(validCount>0)T("Summary").Text=String.Format("最小值    {0:0.##} RPM\n平均值    {1:0.##} RPM\n最大值    {2:0.##} RPM",lo*f,sum*f/validCount,hi*f);
+        }
+        class Row {
+            public Calibration cal;
+            public double WheelRpm {get{return rpm*cal.Factor;}}
+            public double Velocity {get{return WheelRpm*cal.mm/60000.0;}}
+            public string Mps {get{return valid && cal.mm>0?Velocity.ToString("F3"):"—";}}
+            public string Kph {get{return valid && cal.mm>0?(Velocity*3.6).ToString("F2"):"—";}}
+            public long ms; public int rpm,pwm; public bool valid;
+            public long Millis {get{return ms;}}
+            public string Speed {get{return valid?WheelRpm.ToString("0.##"):"—";}}
+            public int Duty {get{return pwm;}}
+            public string State {get{return valid?"有效":"无效";}}
+        }
+        readonly System.Collections.ObjectModel.ObservableCollection<Row> rows=new System.Collections.ObjectModel.ObservableCollection<Row>();
+        readonly Grid root;
+        T Get<T>(string key) where T:FrameworkElement{return (T)root.FindName("Meter_"+key);}
+        Button B(string key){return Get<Button>(key);}
+        TextBlock T(string key){return Get<TextBlock>(key);}
+        readonly Canvas chart;
+        readonly DataGrid table;
+        readonly DispatcherTimer timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
+        ProbeLink link;
+        int validCount,lo,hi,visible,span=30000;
+        long sum,origin;
+        bool paused,records,waiting;
+        double cursor=-1;
+        static readonly Brush Blue=BrushOf("#235CE2"),Orange=BrushOf("#E59918"),GridLine=BrushOf("#E8EDF4");
+        static Brush BrushOf(string color){var b=(SolidColorBrush)new BrushConverter().ConvertFromString(color);b.Freeze();return b;}
+        readonly Window owner;
+        public SpeedMonitor(Window owner,Grid root){
+            this.owner=owner;
+            this.root=root;
+            chart=Get<Canvas>("Chart");table=Get<DataGrid>("Table");table.ItemsSource=rows;
+
+            B("Connect").Click+=Toggle;B("Action").Click+=Toggle;
+            B("Save").Click+=delegate{Export();};
+            B("Pause").Click+=delegate{Pause(!paused);Note("显示",paused?"暂停波形，后台继续采集":"恢复实时显示");};
+            B("Clear").Click+=delegate{if(Confirm()){Note("采集","清空采样记录，共 "+rows.Count+" 帧");Reset();}};
+            B("Wave").Click+=delegate{Navigate(false);};B("Records").Click+=delegate{Navigate(true);};
+            Get<ComboBox>("Range").SelectionChanged+=delegate{span=new[]{10000,30000,60000}[Get<ComboBox>("Range").SelectedIndex];Draw();};
+            foreach(string key in new[]{"RpmOn","PwmOn","SmoothCurve"})Get<CheckBox>(key).Click+=delegate{Draw();};
+            chart.MouseMove+=(s,e)=>{cursor=e.GetPosition(chart).X;UpdateCursor();};
+            chart.MouseLeave+=delegate{cursor=-1;UpdateCursor();};
+            chart.SizeChanged+=delegate{Draw();};
+            timer.Tick+=delegate{if(!paused && visible!=rows.Count){visible=rows.Count;Draw();if(records && visible>0)table.ScrollIntoView(rows[visible-1]);}};
+            
+            SetupEvents();Navigate(false);Reset();
+            foreach(var key in new[]{"Pinion","Wheel","Circ"})Get<TextBox>(key).TextChanged+=delegate{Configure();};
+            Configure();
+        }
+        void Navigate(bool log){
+            records=log;
+            foreach(string key in new[]{"Wave","Records"}){
+                bool active=(key=="Records")==log;
+                B(key).Background=active?BrushOf("#EAF1FF"):Brushes.White;
+                B(key).Foreground=active?Blue:BrushOf("#53647A");
+                B(key).BorderBrush=Brushes.Transparent;
+            }
+            Get<DockPanel>("Plot").Visibility=log?Visibility.Collapsed:Visibility.Visible;
+            Get<DockPanel>("Log").Visibility=log?Visibility.Visible:Visibility.Collapsed;
+            Get<ComboBox>("Range").IsEnabled=!log;Draw();
+        }
+        bool Confirm(){return rows.Count==0 || MessageBox.Show(owner,"清空本轮采样记录？未导出的数据将丢失。","实时测速",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;}
+        void Pause(bool value){
+            paused=value;if(link!=null && rows.Count>0)T("Status").Text=value?"后台采集中":"采集中";B("Pause").Content=value?"继续显示":"暂停显示";
+            table.ItemsSource=value?(System.Collections.IEnumerable)new List<Row>(rows):rows;
+            visible=rows.Count;Draw();
+        }
+        void Reset(){
+            nextReport=0;rows.Clear();sum=validCount=hi=lo=0;Pause(false);
+            foreach(var key in new[]{"Speed","Duty","Ratio","Time"})T(key).Text="—";
+            T("DutyStats").Text="等待采样";T("Count").Text="0 帧";T("Stats").Text="等待有效读数";T("Rate").Text="平均采样率 —";
+            T("Summary").Text="最小值    —\n平均值    —\n最大值    —";
+            B("Clear").IsEnabled=B("Save").IsEnabled=B("Pause").IsEnabled=false;
+            T("Status").Text=link==null?"等待连接":"等待采样";
+        }
+        void Toggle(object sender,RoutedEventArgs args){
+            if(link!=null){End("已断开");return;}
+            if(!Confirm())return;
+            Note("连接","正在连接 ST-Link 并校验固件");waiting=true;B("Connect").Content="●   正在连接";B("Action").Content="取消连接";
+            T("Device").Text="正在校验板上固件…";T("Status").Text="连接中";
+            B("Clear").IsEnabled=false;
+            var current=new ProbeLink();link=current;
+            current.Telemetry=(ms,rpm,valid,pwm)=>root.Dispatcher.BeginInvoke(new Action(delegate{
+                if(link!=current)return;
+                if(waiting){
+                    waiting=false;Reset();timer.Start();Note("连接","固件校验通过，开始只读采集");
+                    B("Connect").Content="●   已连接 · ST-Link";B("Action").Content="断开连接";
+                    T("Device").Text="ST-Link/V2   ·   SWD 只读";
+                }
+                Add(ms,rpm,valid,pwm);
+            }));
+            current.Failure=message=>root.Dispatcher.BeginInvoke(new Action(delegate{if(link==current)End(message);}));
+            current.Start();
+        }
+        void Add(long ms,int rpm,bool valid,int pwm){
+            if(rows.Count==0)origin=ms;
+            ms-=origin;
+            rows.Add(new Row{cal=cal,ms=ms,rpm=rpm,valid=valid,pwm=pwm});
+            if(valid){lo=validCount==0?rpm:Math.Min(lo,rpm);hi=Math.Max(hi,rpm);sum+=rpm;validCount++;}
+            if(rows.Count==1 || rows[rows.Count-2].valid!=valid)
+                Note(valid?"测速":"异常",valid?"转速读数有效":"转速读数无效，曲线留空");
+            if(ms>=nextReport){
+                Row r=rows[rows.Count-1];
+                Note("采样",String.Format("{0:F1} s   {1} RPM   {2} m/s   {3} km/h   PWM {4}%   有效 {5}/{6}",ms/1000.0,r.Speed,r.Mps,r.Kph,pwm,validCount,rows.Count));
+                nextReport=ms+5000;
+            }
+            RefreshSpeed(true);
+            T("Duty").Text=pwm+" %";T("DutyStats").Text="主控实时输出";
+            T("Ratio").Text=(100.0*validCount/rows.Count).ToString("F1")+" %";
+            T("Count").Text=validCount+" / "+rows.Count+" 帧有效";
+            T("Time").Text=TimeSpan.FromMilliseconds(ms).ToString(@"hh\:mm\:ss");
+            if(ms>0)T("Rate").Text="平均 "+(1000.0*(rows.Count-1)/ms).ToString("F1")+" Hz";
+
+
+            T("Status").Text=paused?"后台采集中":"采集中";
+            B("Save").IsEnabled=B("Pause").IsEnabled=B("Clear").IsEnabled=true;
+        }
+        public void StopReading(){if(link!=null)End("已断开");}
+        void End(string message){
+            Note(message=="已断开"?"连接":"异常",message+(waiting?"":" · 有效 "+validCount+"/"+rows.Count+" 帧"));
+            var old=link;link=null;timer.Stop();if(old!=null)old.Stop();
+            Pause(false);B("Pause").IsEnabled=false;B("Clear").IsEnabled=rows.Count>0;
+            B("Connect").Content="●   未连接 · 点击连接 ST-Link";B("Action").Content="连接并采集";
+            T("Status").Text="已停止采集";T("Device").Text=message;
+            T("Speed").Text=T("Duty").Text="—";T("Stats").Text=T("DutyStats").Text="已断开";
+        }
+        void Export(){
+            var snapshot=new List<Row>(rows);
+            var dialog=new SaveFileDialog{Filter="CSV 文件|*.csv",FileName="MotorLab-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".csv"};
+            if(dialog.ShowDialog(owner)!=true)return;
+            try{
+                using(var file=new StreamWriter(dialog.FileName,false,Encoding.UTF8)){
+                    file.WriteLine("elapsed_ms,wheel_rpm,speed_valid,pwm_percent,m_s,km_h,board_rpm,encoder_teeth,wheel_teeth,circumference_mm");
+                    foreach(var r in snapshot)file.WriteLine("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9}",r.ms,r.valid?r.Speed:"",r.valid?1:0,r.pwm,
+                        r.valid && cal.mm>0?r.Mps:"",r.valid && cal.mm>0?r.Kph:"",r.valid?r.rpm.ToString():"",cal.pinion,cal.wheel,cal.mm>0?cal.mm.ToString():"");
+                }
+                T("Status").Text="已导出 "+snapshot.Count+" 帧";Note("导出",T("Status").Text);
+            }catch(Exception ex){Note("异常",ex.Message);MessageBox.Show(owner,ex.Message,"导出失败");}
+        }
+
+        void Put(UIElement e,double x,double y){e.IsHitTestVisible=false;Canvas.SetLeft(e,x);Canvas.SetTop(e,y);chart.Children.Add(e);}
+        void Label(string s,double x,double y,Brush b){Put(new TextBlock{Text=s,FontSize=11,Foreground=b},x,y);}
+        readonly Line guide=new Line{Stroke=Brushes.SlateGray,StrokeDashArray=new DoubleCollection{3,3}};
+        readonly Ellipse dot=new Ellipse{Width=9,Height=9,Stroke=Brushes.White,StrokeThickness=2,Fill=Blue};
+        double scale;
+        void UpdateCursor(){
+            double w=chart.ActualWidth-94,h=chart.ActualHeight-48;
+            guide.Visibility=dot.Visibility=Visibility.Hidden;
+            var info=T("CursorInfo");
+            info.Text="悬停查看采样值，转速无效时曲线留空。";
+            if(cursor<46 || cursor>46+w || visible==0 || w<=0)return;
+            long end=rows[visible-1].ms;
+            double target=end-span*(1-(cursor-46)/w);
+            int left=0,right=visible-1;
+            while(left<right){
+                int mid=(left+right)/2;
+                if(rows[mid].ms<target)left=mid+1;else right=mid;
+            }
+            if(left>0 && target-rows[left-1].ms<rows[left].ms-target)left--;
+            Row r=rows[left];
+            if(Math.Abs(r.ms-target)>150){info.Text="此处没有采样数据";return;}
+            double x=46+w*(1+(double)(r.ms-end)/span);
+            guide.Visibility=Visibility.Visible;Canvas.SetLeft(guide,x);
+            if(r.valid && Get<CheckBox>("RpmOn").IsChecked==true && scale>0){
+                dot.Visibility=Visibility.Visible;
+                Canvas.SetLeft(dot,x-4.5);Canvas.SetTop(dot,14+h*(1-DisplayRpm(left)/scale)-4.5);
+            }
+            info.Text=String.Format("{0:F3} s      {1} RPM    {2} m/s    {3} km/h    PWM {4}%",r.ms/1000.0,r.Speed,r.Mps,r.Kph,r.pwm);
+        }
+        bool smooth;
+        // 五点三角加权，遇到无效读数或时间断层就截断。
+        double DisplayRpm(int i){
+            if(!smooth)return rows[i].WheelRpm;
+            double total=3.0*rows[i].rpm,weight=3;
+            for(int d=-1;d<=1;d+=2){
+                for(int k=1;k<=2;k++){
+                    int j=i+k*d;
+                    if(j<0 || j>=visible || !rows[j].valid || Math.Abs(rows[j].ms-rows[j-d].ms)>300)break;
+                    total+=(3-k)*rows[j].rpm;weight+=3-k;
+                }
+            }
+            return total/weight*cal.Factor;
+        }
+        void Curve(int first,long end,double w,double h,bool rpm){
+            var geometry=new StreamGeometry();
+            using(var pen=geometry.Open()){
+                bool drawing=false;
+                Point prev=new Point();
+                for(int i=first;i<visible;i++){
+                    Row r=rows[i];
+                    if(rpm && !r.valid){drawing=false;continue;}
+                    double x=46+w*(1+(double)(r.ms-end)/span);
+                    Point pt=new Point(x,14+h*(1-(rpm?DisplayRpm(i)/scale:r.pwm/100.0)));
+                    if(!drawing || r.ms-rows[i-1].ms>300){
+                        pen.BeginFigure(pt,false,false);
+                        pen.LineTo(new Point(x+0.1,pt.Y),true,false);
+                    }else if(rpm && smooth){
+                        double dx=(x-prev.X)/3;
+                        double dy=pt.Y-prev.Y;
+                        double m0=dy,m1=dy;
+                        if(i>first+1 && rows[i-2].valid && rows[i-1].ms-rows[i-2].ms<=300)
+                            m0=Slope(dy,h*(DisplayRpm(i-2)-DisplayRpm(i-1))/scale*(r.ms-rows[i-1].ms)/Math.Max(1,rows[i-1].ms-rows[i-2].ms));
+                        if(i+1<visible && rows[i+1].valid && rows[i+1].ms-r.ms<=300)
+                            m1=Slope(dy,h*(DisplayRpm(i)-DisplayRpm(i+1))/scale*(r.ms-rows[i-1].ms)/Math.Max(1,rows[i+1].ms-r.ms));
+                        pen.BezierTo(new Point(prev.X+dx,prev.Y+m0/3),new Point(x-dx,pt.Y-m1/3),pt,true,true);
+                    }else{
+                        if(!rpm && prev.Y!=pt.Y)pen.LineTo(new Point(x,prev.Y),true,false);
+                        pen.LineTo(pt,true,true);
+                    }
+                    drawing=true;prev=pt;
+                }
+            }
+            geometry.Freeze();
+            Brush color=rpm?Blue:Orange;
+            Put(new System.Windows.Shapes.Path{Data=geometry,Stroke=color,StrokeThickness=rpm?2.2:1.6,StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round},0,0);
+        }
+        static double Slope(double a,double b){return a*b<=0?0:2*a*b/(a+b);}
+        void Draw(){
+            if(records)return;
+            chart.Children.Clear();
+            double w=chart.ActualWidth-94,h=chart.ActualHeight-48;
+            if(w<50||h<40)return;
+            long end=visible==0?0:rows[visible-1].ms;
+            int i=visible,max=0;
+            while(i>0&&rows[i-1].ms>=end-span){var r=rows[--i];if(r.valid)max=Math.Max(max,r.rpm);}
+            scale=Math.Max(20,Math.Ceiling(max*cal.Factor*1.08/20)*20);
+            smooth=Get<CheckBox>("SmoothCurve").IsChecked==true;
+            bool rpm=Get<CheckBox>("RpmOn").IsChecked==true,pwm=Get<CheckBox>("PwmOn").IsChecked==true;
+            for(int k=0;k<=4;k++){
+                double y=14+h*(4-k)/4;
+                Put(new Line{X2=w,Stroke=GridLine},46,y);
+                if(rpm)Label((scale*k/4).ToString(),3,y-8,Blue);
+                if(pwm)Label(k*25+"%",52+w,y-8,Orange);
+                Label(k==4?(link!=null&&!paused?"现在":"末帧"):((k-4)*span/4000.0)+"s",34+w*k/4,22+h,Brushes.SlateGray);
+            }
+            if(visible==0)Label(link==null?"点击「连接并采集」查看波形":"等待采样…",w/2-24,h/2,Brushes.SlateGray);
+            if(pwm)Curve(i,end,w,h,false);
+            if(rpm)Curve(i,end,w,h,true);
+            guide.Y2=h;Put(guide,0,14);Put(dot,0,0);UpdateCursor();
+        }
+    }
 }
+
+
+
+
+

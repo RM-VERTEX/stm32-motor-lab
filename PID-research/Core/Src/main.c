@@ -102,7 +102,23 @@ int main(void)
   encoderInit();
   HAL_Delay(100);
   screenReady = oledInit() && oledShow(0, false, 0);
+#ifdef ENCODER_PUSH_RUN
+  /* 仅在启动窗口确认连续有效的静止读数。超时保持禁驱，不延迟自启。 */
+  uint32_t startCheck = HAL_GetTick();
+  uint32_t steadySince = startCheck;
+  while (HAL_GetTick() - startCheck < 1000) {
+    encoderService();
+    uint32_t checkTime = HAL_GetTick();
+    if (!speedValid || speed != 0 || sampleGapMs < 8 || sampleGapMs > 12) {
+      steadySince = checkTime;
+    } else if (checkTime - steadySince >= 100) {
+      motorInit();
+      break;
+    }
+  }
+#else
   motorInit();
+#endif
 
   /* USER CODE END 2 */
 

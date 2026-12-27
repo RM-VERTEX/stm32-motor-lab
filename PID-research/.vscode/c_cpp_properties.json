@@ -9,7 +9,10 @@
                 "${workspaceFolder}/Drivers/CMSIS/Device/ST/STM32F1xx/Include",
                 "${workspaceFolder}/Drivers/CMSIS/Include"
             ],
-            "defines": ["USE_HAL_DRIVER", "STM32F103xB"],
+            "defines": [
+                "USE_HAL_DRIVER",
+                "STM32F103xB"
+            ],
             "cStandard": "c11",
             "compilerPath": "arm-none-eabi-gcc",
             "compileCommands": "${workspaceFolder}/build/Debug/compile_commands.json"

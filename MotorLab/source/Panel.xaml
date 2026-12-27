@@ -133,11 +133,12 @@
      </Canvas>
     </Border>
     <TextBlock Text="电机标定台" FontSize="21" FontWeight="Bold" Margin="11,0,10,0" VerticalAlignment="Center"/>
-    <TextBlock Text="V1.1.1" Foreground="#6E829B" FontFamily="Segoe UI" FontWeight="DemiBold" VerticalAlignment="Center" Margin="0,4,0,0"/>
+    <TextBlock Text="V1.1.6" Foreground="#6E829B" FontFamily="Segoe UI" FontWeight="DemiBold" VerticalAlignment="Center" Margin="0,4,0,0"/>
    </StackPanel>
    <Border Background="#EEF3FA" CornerRadius="10" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="4">
     <StackPanel Orientation="Horizontal">
      <Button Name="Demo" Style="{StaticResource Nav}" Content="模拟演练"/>
+     <Button Name="SpeedView" Style="{StaticResource Nav}" Content="实时测速"/>
      <Button Name="Live" Style="{StaticResource Nav}" Content="设备自检"/>
      <Button Name="File" Style="{StaticResource Nav}" Content="记录分析"/>
     </StackPanel>
@@ -149,7 +150,7 @@
    </StackPanel>
   </Grid>
  </Border>
- <Grid Grid.Row="1" Margin="22,18,22,0">
+ <Grid Name="MainPanel" Grid.Row="1" Margin="22,18,22,0">
   <Grid.ColumnDefinitions><ColumnDefinition Width="332"/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
   <Border Style="{StaticResource Card}">
    <Grid>
@@ -301,7 +302,7 @@
      <DockPanel>
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
        <Button Name="Export" Content="导出报告" Height="32" Padding="12,0" FontSize="13" ToolTip="保存本次全部结果和操作记录（TXT）"/>
-       <Button Name="Raw" Content="导出采样" Height="32" Padding="12,0" FontSize="13" Margin="8,0,0,0" ToolTip="只保存当前图表对应的一段采样（CSV）"/>
+       <Button Name="Raw" Content="导出采样" Height="32" Padding="12,0" FontSize="13" Margin="8,0,0,0" ToolTip="保存当前图表 CSV，双向演练完成后也可打包导出"/>
       </StackPanel>
       <TextBlock Name="ResultHeading" Text="测量记录" Style="{StaticResource Heading}"/>
      </DockPanel>
@@ -331,6 +332,85 @@
    </Border>
   </Grid>
  </Grid>
+ <Grid Name='SpeedPanel' Visibility='Collapsed' Grid.Row='1' TextElement.FontSize='13' xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' Background='#F4F7FB' TextElement.Foreground='#182339'>
+<Grid.Resources>
+<Style TargetType='TextBox'/><Style TargetType='CheckBox'/><Style TargetType='ComboBox'/><Style TargetType='ComboBoxItem'/>
+<Style TargetType='Button'>
+<Setter Property='Background' Value='White'/><Setter Property='BorderBrush' Value='#DFE5EE'/><Setter Property='Padding' Value='13,7'/><Setter Property='Margin' Value='0,0,8,0'/><Setter Property='Cursor' Value='Hand'/>
+<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border Background='{TemplateBinding Background}' Padding='{TemplateBinding Padding}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1' CornerRadius='7'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter Property='BorderBrush' Value='#5992FF'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter Property='Opacity' Value='.65'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='.4'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='card' TargetType='Border'><Setter Property='Background' Value='White'/><Setter Property='BorderThickness' Value='1'/><Setter Property='BorderBrush' Value='#E1E6EE'/><Setter Property='CornerRadius' Value='13'/><Setter Property='Padding' Value='15'/><Setter Property='Margin' Value='5'/></Style>
+<Style x:Key='sub' TargetType='TextBlock'><Setter Property='Foreground' Value='#61718A'/><Setter Property='FontSize' Value='12'/><Setter Property='TextWrapping' Value='Wrap'/></Style>
+<Style x:Key='number' TargetType='TextBlock'><Setter Property='FontFamily' Value='Consolas'/><Setter Property='FontWeight' Value='Bold'/><Setter Property='FontSize' Value='26'/><Setter Property='Margin' Value='0,8,0,6'/></Style>
+</Grid.Resources>
+<Grid.ColumnDefinitions><ColumnDefinition Width='156'/><ColumnDefinition/></Grid.ColumnDefinitions>
+<Border Background='White' BorderBrush='#E1E6EE' BorderThickness='0,0,1,0' Padding='10'>
+<DockPanel>
+<StackPanel>
+<TextBlock Style='{StaticResource sub}' Margin='8,12,0,10'>监控与分析</TextBlock>
+<Button Name='Meter_Wave' Content='∿    实时波形' Margin='0,0,0,5'/>
+<Button Name='Meter_Records' Content='▤    采样记录' Margin='0'/>
+<Separator Margin='4,20'/>
+<StackPanel Margin='5,0'>
+<TextBlock FontWeight='Bold'>车速换算</TextBlock>
+<TextBlock Style='{StaticResource sub}' Margin='0,12,0,4'>编码器端齿数</TextBlock><TextBox Name='Meter_Pinion' Text='30' Padding='7,5' BorderBrush='#CCD6E5' MaxLength='10'/>
+<TextBlock Style='{StaticResource sub}' Margin='0,12,0,4'>车轮端齿数</TextBlock><TextBox Name='Meter_Wheel' Text='68' Padding='7,5' BorderBrush='#CCD6E5' MaxLength='10'/>
+<TextBlock Style='{StaticResource sub}' Margin='0,12,0,4'>车轮周长 (mm)</TextBlock><TextBox Name='Meter_Circ' Text='198.86' Padding='7,5' BorderBrush='#CCD6E5' MaxLength='10'/>
+<TextBlock Name='Meter_Gear' Style='{StaticResource sub}' Margin='0,12,0,0'/>
+<TextBlock Style='{StaticResource sub}' Margin='0,10,0,0'>仅上位机换算，修改后整段记录同步更新。</TextBlock>
+</StackPanel>
+</StackPanel></DockPanel></Border>
+<DockPanel Grid.Column='1'>
+<Border DockPanel.Dock='Top' Background='White' Padding='19,12' BorderThickness='0,0,0,1' BorderBrush='#E1E6EE'>
+<DockPanel><Button DockPanel.Dock='Right' Name='Meter_Connect' Content='●   未连接 · 点击连接 ST-Link' Foreground='#245DD8' Margin='0'/>
+<StackPanel Orientation='Horizontal'><TextBlock FontWeight='Bold' FontSize='17' VerticalAlignment='Center'>实时测速</TextBlock><TextBlock Style='{StaticResource sub}' VerticalAlignment='Center' Margin='14,0'>STM32F103  ·  SWD 只读监控</TextBlock></StackPanel></DockPanel></Border>
+<DockPanel Margin='10'>
+<Border DockPanel.Dock='Top' Style='{StaticResource card}' Padding='14,12'>
+<DockPanel><Button Name='Meter_Save' DockPanel.Dock='Right' Content='导出 CSV  ↓' Margin='0' IsEnabled='False'/>
+<StackPanel Orientation='Horizontal'><TextBlock VerticalAlignment='Center' Foreground='#53627A'>时间窗</TextBlock>
+<ComboBox Name='Meter_Range' SelectedIndex='1' Width='84' Margin='8,3,16,3' VerticalContentAlignment='Center'><ComboBoxItem>10 秒</ComboBoxItem><ComboBoxItem>30 秒</ComboBoxItem><ComboBoxItem>60 秒</ComboBoxItem></ComboBox>
+<Button Name='Meter_Pause' Content='暂停显示' IsEnabled='False' ToolTip='暂停曲线和记录滚动，数据卡继续更新'/><Button Name='Meter_Clear' Content='清空' IsEnabled='False'/>
+<TextBlock Name='Meter_Status' VerticalAlignment='Center' Foreground='#64748B' Text='等待连接'/></StackPanel></DockPanel></Border>
+<UniformGrid DockPanel.Dock='Top' Columns='4'>
+<Border Style='{StaticResource card}'><StackPanel><TextBlock>车轮转速</TextBlock><TextBlock Name='Meter_Speed' Text='—' Style='{StaticResource number}' Foreground='#235CE2'/><TextBlock Name='Meter_Stats' Style='{StaticResource sub}' Text='有效样本统计'/></StackPanel></Border>
+<Border Style='{StaticResource card}'><StackPanel><TextBlock>PWM 占空比</TextBlock><TextBlock Name='Meter_Duty' Text='—' Style='{StaticResource number}' Foreground='#D9880B'/><TextBlock Name='Meter_DutyStats' Style='{StaticResource sub}' Text='当前输出'/></StackPanel></Border>
+<Border Style='{StaticResource card}'><StackPanel><TextBlock>有效帧占比</TextBlock><TextBlock Name='Meter_Ratio' Text='—' Style='{StaticResource number}' Foreground='#8354CF'/><TextBlock Name='Meter_Count' Style='{StaticResource sub}' Text='0 帧'/></StackPanel></Border>
+<Border Style='{StaticResource card}'><StackPanel><TextBlock>采集时长</TextBlock><TextBlock Name='Meter_Time' Text='—' Style='{StaticResource number}' Foreground='#00845C'/><TextBlock Name='Meter_Rate' Style='{StaticResource sub}' Text='平均采样率 —'/></StackPanel></Border>
+</UniformGrid>
+<StackPanel Width='220' DockPanel.Dock='Right'>
+<Border Style='{StaticResource card}'><StackPanel><TextBlock FontWeight='Bold' FontSize='15'>设备与采集</TextBlock>
+<TextBlock Name='Meter_Device' Margin='0,12' TextWrapping='Wrap' Foreground='#54647D'>请连接 ST-Link/V2</TextBlock>
+<Button Name='Meter_Action' Content='连接并采集' Background='#235FE8' BorderBrush='#235FE8' Foreground='White' Margin='0'/>
+<TextBlock Style='{StaticResource sub}' Margin='0,10,0,0'>断开连接只停止采集，电机仍由下位机控制。</TextBlock></StackPanel></Border>
+<Border Style='{StaticResource card}'><StackPanel><TextBlock FontWeight='Bold' FontSize='15'>转速统计</TextBlock>
+<TextBlock Style='{StaticResource sub}' Margin='0,5,0,12'>本次采集 · 仅有效帧</TextBlock>
+<TextBlock Name='Meter_Summary' LineHeight='26' Text='最小值   —&#10;平均值   —&#10;最大值   —'/>
+</StackPanel></Border></StackPanel>
+<DockPanel>
+<Border DockPanel.Dock='Bottom' Style='{StaticResource card}' Padding='10,7'>
+<StackPanel>
+<DockPanel>
+<Button Name='Meter_SaveEvents' DockPanel.Dock='Right' Content='导出日志' Padding='8,4' Margin='0'/>
+<Button Name='Meter_ClearEvents' DockPanel.Dock='Right' Content='清空日志' Padding='8,4'/>
+<Button Name='Meter_Events' DockPanel.Dock='Left' Content='▸  运行日志' Padding='7,4'/>
+<TextBlock Name='Meter_Recent' Foreground='#53647A' FontSize='12' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
+</DockPanel>
+<TextBox Name='Meter_EventText' Height='104' Visibility='Collapsed' Margin='0,6,0,0' IsReadOnly='True' Background='#F6F8FC' BorderThickness='0' Padding='6' FontFamily='Consolas, Microsoft YaHei UI' FontSize='12' VerticalScrollBarVisibility='Auto' TextWrapping='Wrap'/>
+</StackPanel></Border>
+<Border Style='{StaticResource card}'><Grid>
+<DockPanel Name='Meter_Plot'>
+<TextBlock DockPanel.Dock='Top' FontSize='15' FontWeight='Bold'>实时转速 / PWM 曲线</TextBlock>
+<StackPanel DockPanel.Dock='Top' Orientation='Horizontal' Margin='0,13,0,10'>
+<CheckBox Name='Meter_RpmOn' IsChecked='True' Foreground='#235CE2'> 转速 RPM</CheckBox><CheckBox Name='Meter_PwmOn' IsChecked='True' Foreground='#BE7600' Margin='20,0'> PWM %</CheckBox>
+<CheckBox Name='Meter_SmoothCurve' IsChecked='True' Margin='20,0' ToolTip='仅平滑转速曲线，读数和导出保留原值'> 平滑显示</CheckBox>
+</StackPanel>
+<TextBlock Name='Meter_CursorInfo' DockPanel.Dock='Bottom' Style='{StaticResource sub}' Margin='0,8,0,0'>移动鼠标查看采样值，转速无效时曲线留空。</TextBlock>
+<Canvas Background='White' Name='Meter_Chart' ClipToBounds='True' Cursor='Cross'/></DockPanel>
+<DockPanel Name='Meter_Log' Visibility='Collapsed'><TextBlock DockPanel.Dock='Top' FontSize='15' FontWeight='Bold' Margin='0,0,0,10'>采样记录</TextBlock>
+<DataGrid Name='Meter_Table' IsReadOnly='True' AutoGenerateColumns='False' CanUserSortColumns='False' HeadersVisibility='Column' GridLinesVisibility='Horizontal' HorizontalGridLinesBrush='#EEF2F7' Background='White' BorderThickness='0' RowHeight='29'>
+<DataGrid.Columns><DataGridTextColumn Header='时间 (ms)' Width='*' Binding='{Binding Millis}'/><DataGridTextColumn Header='转速 (RPM)' Width='*' Binding='{Binding Speed}'/><DataGridTextColumn Header='m/s' Width='*' Binding='{Binding Mps}'/><DataGridTextColumn Header='km/h' Width='*' Binding='{Binding Kph}'/><DataGridTextColumn Header='PWM (%)' Width='*' Binding='{Binding Duty}'/><DataGridTextColumn Header='状态' Width='*' Binding='{Binding State}'/></DataGrid.Columns></DataGrid></DockPanel>
+</Grid></Border>
+</DockPanel></DockPanel></DockPanel></Grid>
  <Grid Grid.Row="2" Margin="25,0">
   <TextBlock Name="Status" Foreground="#516884" FontSize="12" VerticalAlignment="Center"/>
   <TextBlock Text="ESC  停止采集     /     停止采集不会断开电机动力" Foreground="#667E9A" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center"/>

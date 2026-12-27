@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System;
 using System.IO;
 using System.Windows;
@@ -87,6 +88,20 @@ namespace MotorLab {
                 Click("Go");
                 Assert(T("RValue").Text=="9 %" && B("Export").IsEnabled, "完成双向演练及报告");
                 SaveView("summary");
+                Assert(HasPair,"双向采样可用");
+                using(var buffer=new MemoryStream()){
+                    WritePair(buffer);
+                    buffer.Position=0;
+                    using(var zip=new ZipArchive(buffer,ZipArchiveMode.Read)){
+                        foreach(int d in new[]{1,-1})
+                            using(var reader=new StreamReader(zip.GetEntry(d>0?"forward.csv":"reverse.csv").Open())){
+                                var record=Recording.Read(reader,-1);
+                                Assert(record.IsDemo && record.Result.Direction==d && record.Result.Minimum==(d>0?8:9),"双向压缩包回读 "+d);
+                            }
+                        using(var reader=new StreamReader(zip.GetEntry("report.txt").Open()))
+                            Assert(reader.ReadToEnd().Contains("模拟数据"),"压缩包报告");
+                    }
+                }
                 string report=BuildReport();
                 Assert(report.Contains("正转起始 10%") && report.Contains("反转起始 10%") &&
                     forward.Trials[0].Duty==10 && reverse.Trials[0].Duty==10,

@@ -166,7 +166,10 @@ static bool estimateSpeed(const AngleWindow *samples, const Estimate *past, Esti
             ticks[i] = 2 + ((pattern >> i) & 1);
             if (samples->gap[i] >= 28 && ticks[i] != 3) possible = false;
         }
-        if (!possible || (staggered && ticks[0] + ticks[1] + ticks[2] != 8)) continue;
+        /* 传感器时钟与查询时钟有偏差。仅在已有稳定历史时允许
+         * 80 ms 跨越 7 个内部周期，后面仍须验证两段重叠数据。 */
+        bool shifted = staggered && ticks[0] + ticks[1] + ticks[2] != 8;
+        if (!possible || (shifted && (!past || past->changing || past->step <= angleTolerance))) continue;
 #else
     {
         const int ticks[3] = {1, 1, 1};
@@ -174,6 +177,10 @@ static bool estimateSpeed(const AngleWindow *samples, const Estimate *past, Esti
         for (int turns = 0; turns <= ticks[0]; turns++) {
             Estimate candidate;
             if (!fitMotion(delta, ticks, turns, &candidate)) continue;
+#if queryIntervalMs == 25
+            if (shifted && (candidate.changing ||
+                magnitude(candidate.step - past->step) > angleTolerance / 4)) continue;
+#endif
             /* ABCD → BCDE，BC 和 CD 是相同的原始数据，不可重新多算一圈。
              * 约束的只是重叠段，允许新一段因外力而减速。 */
             if (past && (candidate.distance[0] != past->distance[1] ||
@@ -209,6 +216,7 @@ void encoderService(void)
     static int filtered;
     static Estimate previous;
     static unsigned matches;
+    static uint32_t lastGoodMs;
     if (processed == version) return;
 
     /* 只在复制、发布时短暂屏蔽中断，计算过程允许 SysTick 和串口中断。 */
@@ -251,20 +259,26 @@ void encoderService(void)
     __disable_irq();
     if (current != version) {
         matches = 0;  /* 计算时来了新帧，不能再沿用旧窗口的重叠关系 */
-    } else if (!reliable) {
-        matches = 0;
-        invalidate(speedUncertain);
+    } else if (!reliable || needsCheck) {
+        /* 仅供上位机显示。有效位始终为假，通信故障、静止或超时立即清除。 */
+        int held = speed;
+        if (!reliable) matches = 0;
+        else {
+            matches++;
+            previous = fit;
+        }
+        invalidate(reliable ? speedCollecting : speedUncertain);
+        if (held > 0 && lastSampleMs - lastGoodMs <= 90 &&
+            magnitude(wrapCount((int)samples.angle[3] - (int)samples.angle[2])) > countsPerTurn / 1000)
+            speed = held;
     } else {
         if (matches < 2) matches++;
         previous = fit;
         filtered = next;
-        if (needsCheck) {
-            invalidate(speedCollecting);
-        } else {
-            speed = (filtered + filterStrength / 2) / filterStrength;
-            speedState = fit.changing ? speedChanging : speedSteady;
-            speedValid = true;
-        }
+        lastGoodMs = lastSampleMs;
+        speed = (filtered + filterStrength / 2) / filterStrength;
+        speedState = fit.changing ? speedChanging : speedSteady;
+        speedValid = true;
     }
     __set_PRIMASK(mask);
 }
@@ -300,9 +314,18 @@ static void recordAngle(uint32_t angle, uint32_t now)
 }
 
 /* 串口中断只收字节，不在这里画屏幕、等待应答或做除法。 */
+#ifdef ENCODER_PUSH_TEST
+/* 保留启动后的串口原始字节，帧格式未知时也可通过 SWD 核对。 */
+volatile uint8_t pushCapture[96];
+volatile uint32_t pushBytes;
+#endif
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *port)
 {
     if (port != &huart1) return;
+#ifdef ENCODER_PUSH_TEST
+    if (pushBytes < sizeof pushCapture) pushCapture[pushBytes] = receivedByte;
+    if (pushBytes != UINT32_MAX) pushBytes++;
+#endif
     uint8_t next = (writeIndex + 1) % bufferSize;
     if (next == readIndex) {
         receiveError = true;
@@ -318,8 +341,18 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *port)
     if (port == &huart1) receiveError = true;
 }
 
+#if defined(ENCODER_SETUP) || defined(ENCODER_RESTORE)
+#include "encoder_setup.inc"
+#endif
 void encoderInit(void)
 {
+#if defined(ENCODER_SETUP) || defined(ENCODER_RESTORE)
+    encoderSetupStatus = configureEncoder();
+    if (encoderSetupStatus != 100) {
+        invalidate(speedLinkError);
+        return;
+    }
+#endif
     uint16_t crc = modbusCrc(query, 6);
     query[6] = (uint8_t)crc;
     query[7] = (uint8_t)(crc >> 8);
